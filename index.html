@@ -29,6 +29,7 @@ button,[role="button"],select,summary,input:not([type="checkbox"],[type="radio"]
 .summary .total{font-size:1.35rem;font-weight:700}
 .summary .dest{font-family:Georgia,serif;font-size:1.15rem;font-weight:700}
 .summary small{color:var(--muted)}
+.prebuild{display:none!important}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
 label{display:block;font-size:.82rem;font-weight:600;color:var(--muted);margin-bottom:2px}
 input,select{width:100%;padding:7px 9px;border:1px solid var(--line);border-radius:7px;background:var(--surface);color:var(--ink);font-size:1rem}
@@ -78,7 +79,12 @@ footer{color:var(--muted);font-size:.85rem;margin-top:28px}
   <div id="loadError" class="err" style="display:none"></div>
 
   <div id="app" style="display:none">
-    <div class="summary" id="summaryBar"></div>
+    <div class="summary prebuild" id="summaryBar"></div>
+
+    <div id="startMsg" class="card">
+      <h2>No trip yet</h2>
+      <p style="margin:6px 0 0">Fill in the form below and click <strong>Build my plan</strong> to see your trip. Once you build one, this browser remembers it — come back or refresh and your last trip will be here waiting.</p>
+    </div>
 
     <div id="chatFallback" class="card" style="display:none">
       <h3>Send your trip summary to the chatbot yourself</h3>
@@ -94,10 +100,10 @@ footer{color:var(--muted);font-size:.85rem;margin-top:28px}
     <form class="card" id="tripForm">
       <h2>Plan a trip</h2>
       <div class="grid" style="margin-top:10px">
-        <div><label for="fOrigin">From (city / airport)</label><input id="fOrigin" value="Singapore" required></div>
-        <div><label for="fDest">Destination</label><select id="fDest"></select></div>
-        <div><label for="fDep">Departure</label><input id="fDep" type="date" value="2027-03-12" required></div>
-        <div><label for="fRet">Return</label><input id="fRet" type="date" value="2027-03-16" required></div>
+        <div><label for="fOrigin">From (city / airport)</label><input id="fOrigin" placeholder="e.g. Singapore" required></div>
+        <div><label for="fDest">Destination</label><select id="fDest"><option value="" selected>Choose a destination…</option></select></div>
+        <div><label for="fDep">Departure</label><input id="fDep" type="date" required></div>
+        <div><label for="fRet">Return</label><input id="fRet" type="date" required></div>
         <div><label for="fTrav">Travellers</label><input id="fTrav" type="number" min="1" max="12" value="2"></div>
         <div><label for="fRooms">Rooms</label><input id="fRooms" type="number" min="1" max="6" value="1"></div>
         <div><label for="fCabin">Cabin</label><select id="fCabin"><option>Economy</option><option>Premium Economy</option><option>Business</option></select></div>
@@ -110,7 +116,7 @@ footer{color:var(--muted);font-size:.85rem;margin-top:28px}
       <p class="small" id="formMsg" style="color:#b3261e"></p>
     </form>
 
-    <div class="tabs" role="tablist">
+    <div class="tabs prebuild" id="tabsBar" role="tablist">
       <button class="tab" role="tab" data-tab="itinerary" aria-selected="true">Itinerary</button>
       <button class="tab" role="tab" data-tab="flights" aria-selected="false">Flights</button>
       <button class="tab" role="tab" data-tab="hotels" aria-selected="false">Hotels</button>
@@ -119,12 +125,12 @@ footer{color:var(--muted);font-size:.85rem;margin-top:28px}
       <button class="tab" role="tab" data-tab="alerts" aria-selected="false">Alerts<span id="alertBadge"></span></button>
     </div>
 
-    <section class="panel active" id="panel-itinerary"></section>
-    <section class="panel" id="panel-flights"></section>
-    <section class="panel" id="panel-hotels"></section>
-    <section class="panel" id="panel-transport"></section>
-    <section class="panel" id="panel-weather"></section>
-    <section class="panel" id="panel-alerts"></section>
+    <section class="panel prebuild active" id="panel-itinerary"></section>
+    <section class="panel prebuild" id="panel-flights"></section>
+    <section class="panel prebuild" id="panel-hotels"></section>
+    <section class="panel prebuild" id="panel-transport"></section>
+    <section class="panel prebuild" id="panel-weather"></section>
+    <section class="panel prebuild" id="panel-alerts"></section>
 
     <footer>Estimates are labelled as such and are never live prices — use the Google Flights and Booking.com links for live fares. Weather is fetched live from Open-Meteo when your dates are within forecast range; further out, the seasonal outlook from the seed data is shown and labelled. Destination, hotel and alert content lives only in the three files under <em>data/</em> — edit those files to update the planner, no code change needed.</footer>
   </div>
@@ -137,6 +143,61 @@ footer{color:var(--muted);font-size:.85rem;margin-top:28px}
    single source of truth for their own kind of data. */
 var DB = null; // {destinations:[], hotels:{}, alerts:{}}
 var state = null;
+
+/* ---------- remember the visitor's last trip (this browser only) ---------- */
+var SAVE_KEY = "otp-github-last-trip-v1";
+function saveTrip(){
+  if(!state) return;
+  try{
+    localStorage.setItem(SAVE_KEY, JSON.stringify({
+      form: { origin: state.origin, destId: state.dest.id, dep: state.dep, ret: state.ret,
+        travellers: state.travellers, rooms: state.rooms, cabin: state.cabin,
+        budget: state.budget ? state.budget : "", style: state.style, pace: state.pace },
+      stays: state.stays
+    }));
+  }catch(e){ /* storage unavailable — the trip still works, it just isn't remembered */ }
+}
+function loadSavedTrip(){
+  try{
+    var raw = localStorage.getItem(SAVE_KEY);
+    if(!raw) return null;
+    var s = JSON.parse(raw);
+    if(!s || !s.form || !s.form.destId || !s.form.dep || !s.form.ret) return null;
+    if(!DB.destinations.some(function(d){ return d.id === s.form.destId; })) return null;
+    if(!(daysBetween(s.form.dep, s.form.ret) >= 1)) return null;
+    if(["Economy","Premium Economy","Business"].indexOf(s.form.cabin) < 0) return null;
+    if(["food-culture","nature","city","family"].indexOf(s.form.style) < 0) return null;
+    if(["relaxed","balanced","packed"].indexOf(s.form.pace) < 0) return null;
+    if(!Array.isArray(s.stays) || !s.stays.length) return null;
+    return s;
+  }catch(e){ return null; }
+}
+/* Re-apply saved hotel selections onto freshly built default stays,
+   keeping only entries that still match the seed data. */
+function restoreStays(dest, nights, saved){
+  var stays = defaultStays(dest, nights);
+  var hotels = DB.hotels[dest.id] || [];
+  saved.forEach(function(ss, i){
+    if(!ss || i >= stays.length || ss.city !== stays[i].city) return;
+    if(ss.own && ss.own.name && ss.own.room && +ss.own.price > 0){
+      stays[i].own = { name: String(ss.own.name), room: String(ss.own.room), price: +ss.own.price };
+      return;
+    }
+    var hi = +ss.hotelIdx;
+    if(hi >= 0 && hi < hotels.length && hotels[hi].city === stays[i].city){
+      stays[i].hotelIdx = hi;
+      var ri = +ss.roomIdx;
+      stays[i].roomIdx = (ri >= 0 && ri < hotels[hi].roomTypes.length) ? ri : 0;
+    }
+  });
+  return stays;
+}
+function showTripUI(){
+  ["summaryBar","tabsBar","panel-itinerary","panel-flights","panel-hotels","panel-transport","panel-weather","panel-alerts"].forEach(function(id){
+    var el = $(id); if(el) el.classList.remove("prebuild");
+  });
+  var m = $("startMsg"); if(m) m.style.display = "none";
+}
 
 function $(id){ return document.getElementById(id); }
 function esc(s){ return String(s==null?"":s).replace(/[&<>"']/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];}); }
@@ -343,6 +404,7 @@ function hotelChange(el){
     note = "Back to the listed hotel. Only the price changed.";
   }
   renderSummary(); renderHotels();
+  saveTrip();
   var after = totals().total;
   var k = $("knock-"+si);
   if(k) k.innerHTML = '<div class="oknote">'+note+'<br><strong>New total: '+fmt(after)+'</strong> (was '+fmt(before)+").</div>";
@@ -513,7 +575,8 @@ $("copySummaryBtn").addEventListener("click", function(){
 $("chatFallbackClose").addEventListener("click", function(){ $("chatFallback").style.display = "none"; });
 
 /* ---------- build & wiring ---------- */
-function buildFromForm(){
+function buildFromForm(savedStays){
+  if(!$("fDest").value){ $("formMsg").textContent = "Please choose a destination."; return; }
   var dest = destById($("fDest").value);
   var dep = $("fDep").value, ret = $("fRet").value;
   var msg = $("formMsg");
@@ -529,11 +592,13 @@ function buildFromForm(){
     cabin: $("fCabin").value,
     budget: +$("fBudget").value || 0,
     style: $("fStyle").value, pace: $("fPace").value,
-    stays: defaultStays(dest, nights)
+    stays: (savedStays && savedStays.length) ? restoreStays(dest, nights, savedStays) : defaultStays(dest, nights)
   };
   renderSummary();
   $("panel-itinerary").innerHTML = buildItinerary();
   renderFlights(); renderHotels(); renderTransport(); renderAlerts(); renderWeather();
+  showTripUI();
+  saveTrip();
   $("builtAt").textContent = "Built " + new Date().toLocaleString("en-SG") + " — rebuilt in your browser from the seed files.";
 }
 
@@ -550,10 +615,25 @@ $("tripForm").addEventListener("submit", function(e){ e.preventDefault(); buildF
 loadAll().then(function(){
   var sel = $("fDest");
   DB.destinations.forEach(function(d){ var o = document.createElement("option"); o.value = d.id; o.textContent = d.name + " — " + d.country; sel.appendChild(o); });
-  sel.value = "tokyo-kyoto";
   $("loading").style.display = "none";
   $("app").style.display = "block";
-  buildFromForm();
+  /* Restore the visitor's own last trip if this browser has one;
+     otherwise stay on the blank start — no sample trip is built. */
+  var saved = loadSavedTrip();
+  if(saved){
+    var f = saved.form;
+    $("fOrigin").value = f.origin || "";
+    sel.value = f.destId;
+    $("fDep").value = f.dep;
+    $("fRet").value = f.ret;
+    $("fTrav").value = f.travellers || 2;
+    $("fRooms").value = f.rooms || 1;
+    $("fCabin").value = f.cabin || "Economy";
+    $("fBudget").value = f.budget || "";
+    $("fStyle").value = f.style || "food-culture";
+    $("fPace").value = f.pace || "balanced";
+    buildFromForm(saved.stays);
+  }
 });
 </script>
 <script src="//code.tidio.co/bmvtpv5ni3fijjcorkzk7s6wuvhapbi0.js" async></script>
