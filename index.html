@@ -63,6 +63,9 @@ th{font-size:.82rem;color:var(--muted)}
 @media (prefers-color-scheme: dark){.err{background:#3a1a16;color:#ffb4a8;border-color:#7a3a32}}
 .kv{display:flex;justify-content:space-between;gap:10px;padding:6px 0;border-bottom:1px solid var(--line)}
 .biglink{display:inline-block;margin-top:10px;font-weight:700}
+.askbtn{background:var(--surface);color:var(--accent);border:1.5px solid var(--accent);border-radius:8px;padding:8px 16px;font-weight:700;cursor:pointer;min-height:40px;font-size:.95rem}
+.askbtn:hover{background:var(--accent);color:var(--accent-ink)}
+#chatSummaryText{width:100%;padding:10px;border:1px solid var(--line);border-radius:7px;background:var(--surface);color:var(--ink);font:inherit;font-size:.9rem;line-height:1.45;resize:vertical}
 footer{color:var(--muted);font-size:.85rem;margin-top:28px}
 </style>
 </head>
@@ -76,6 +79,17 @@ footer{color:var(--muted);font-size:.85rem;margin-top:28px}
 
   <div id="app" style="display:none">
     <div class="summary" id="summaryBar"></div>
+
+    <div id="chatFallback" class="card" style="display:none">
+      <h3>Send your trip summary to the chatbot yourself</h3>
+      <p class="small" style="margin:6px 0 10px">The chat didn't accept the summary automatically. Copy it below, open the chat at the bottom right of the page, and paste it in — then ask your question, and the chatbot will have your exact plan in front of it.</p>
+      <textarea id="chatSummaryText" readonly rows="11" aria-label="Your trip summary"></textarea>
+      <div style="margin-top:10px">
+        <button type="button" class="buildbtn" id="copySummaryBtn" style="margin-top:0;padding:8px 18px;min-height:40px">Copy summary</button>
+        <button type="button" class="tab" id="chatFallbackClose">Hide</button>
+        <span class="small" id="copyStatus" role="status" style="margin-left:8px"></span>
+      </div>
+    </div>
 
     <form class="card" id="tripForm">
       <h2>Plan a trip</h2>
@@ -235,19 +249,22 @@ function buildItinerary(){
     html += "</details>";
   });
   html += '<p class="small" style="margin-top:10px">Days start '+(open?"expanded on short trips (2–3 days)":"collapsed on longer trips (4+ days)")+'. Tap a day to open it. Places, timings and directions all come from data/destinations.json, ordered to favour your chosen style ('+esc(style.replace("-"," & "))+').</p>';
+  html += '<div class="card" style="margin-top:12px"><h3>Questions about this trip?</h3><p class="small" style="margin:6px 0 10px">Send a summary of this exact plan — destination, dates, hotels and total — to the chatbot, then ask it anything about your trip.</p><button type="button" class="askbtn" data-ask-chat="1">Ask the chatbot about this trip</button></div>';
   return html;
 }
 
 /* ---------- renderers ---------- */
 function renderSummary(){
   var t = totals();
+  var fb = $("chatFallback"); if(fb) fb.style.display = "none"; /* trip changed — any earlier copied summary is stale */
   var budgetNote = "";
   if(state.budget){ budgetNote = state.total && t.total <= state.budget ? " · Within your "+fmt(state.budget)+" budget" : " · Over your "+fmt(state.budget)+" budget by "+fmt(t.total-state.budget); }
   $("summaryBar").innerHTML =
     '<div class="row"><span class="dest">'+esc(state.origin)+' → '+esc(state.dest.name)+", "+esc(state.dest.country)+'</span>' +
     '<span>'+esc(fmtDate(state.dep))+" → "+esc(fmtDate(state.ret))+" ("+state.days+" days, "+state.nights+" nights)</span>" +
     '<span>'+state.travellers+" traveller"+(state.travellers>1?"s":"")+" · "+state.rooms+" room"+(state.rooms>1?"s":"")+" · "+esc(state.cabin)+'</span></div>' +
-    '<div class="row" style="margin-top:4px"><span class="total">Total '+fmt(t.total)+'</span><small>Flights (est.) '+fmt(t.flights)+' · Hotels '+fmt(t.hotels)+' · Transport '+fmt(t.transport)+budgetNote+'</small></div>';
+    '<div class="row" style="margin-top:4px"><span class="total">Total '+fmt(t.total)+'</span><small>Flights (est.) '+fmt(t.flights)+' · Hotels '+fmt(t.hotels)+' · Transport '+fmt(t.transport)+budgetNote+'</small></div>' +
+    '<div class="row" style="margin-top:8px"><button type="button" class="askbtn" data-ask-chat="1">Ask the chatbot about this trip</button><span class="small" id="chatStatus" role="status"></span></div>';
 }
 
 function googleFlightsUrl(){
@@ -390,6 +407,110 @@ function renderWeather(){
     panel.innerHTML = '<div class="card"><h2>Weather — '+esc(dest.name)+'</h2><p>The live forecast could not be loaded from Open-Meteo just now, so none is shown rather than an invented one. '+(seasonal?'Typical for this month (seasonal outlook, not a forecast): '+esc(seasonal.tempRange)+' — '+esc(seasonal.rainNote):"")+'</p></div>';
   });
 }
+
+/* ---------- ask the chatbot (Tidio) ---------- */
+/* The summary is built only from the trip state that was actually
+   built on this page — nothing is added or guessed. It is sent into
+   the Tidio chat as the visitor's own message via tidioChatApi, so
+   Lyro sees the visitor's real plan. If the API is not ready or has
+   no send method, the summary is shown on the page with a copy
+   button instead, and the chat is still opened where possible. */
+var tidioReady = false;
+document.addEventListener("tidioChat-ready", function(){ tidioReady = true; });
+
+function styleLabel(v){ return {"food-culture":"Food & culture","nature":"Nature","city":"City","family":"Family"}[v] || v; }
+function paceLabel(v){ return v ? v.charAt(0).toUpperCase()+v.slice(1) : v; }
+
+function tripSummaryText(){
+  var dest = state.dest, t = totals();
+  var lines = [];
+  lines.push("Hi, here is the trip I have just built with the One-Stop Travel Planner. Please answer my questions about this trip using these details.");
+  lines.push("");
+  lines.push("Trip: " + state.origin + " to " + dest.name + ", " + dest.country);
+  lines.push("Dates: " + fmtDate(state.dep) + " to " + fmtDate(state.ret) + " (" + state.days + " days, " + state.nights + " nights)");
+  lines.push("Travellers: " + state.travellers + " · Rooms: " + state.rooms + " · Cabin: " + state.cabin);
+  lines.push("Travel style: " + styleLabel(state.style) + " · Pace: " + paceLabel(state.pace));
+  if(state.budget) lines.push("Budget: " + fmt(state.budget));
+  lines.push("Total: " + fmt(t.total) + " — flights (estimate) " + fmt(t.flights) + ", hotels " + fmt(t.hotels) + ", transport " + fmt(t.transport));
+  lines.push("Hotels:");
+  state.stays.forEach(function(s){
+    var h = stayHotel(s, dest);
+    if(h) lines.push("- " + s.city + ", " + s.nights + " night" + (s.nights>1?"s":"") + ": " + h.name + " — " + h.roomName + " — " + fmt(h.price) + " per night");
+  });
+  return lines.join("\n");
+}
+
+function setChatStatus(msg){ var s = $("chatStatus"); if(s) s.textContent = msg; }
+
+function showChatFallback(text){
+  var box = $("chatFallback");
+  $("chatSummaryText").value = text;
+  $("copyStatus").textContent = "";
+  box.style.display = "block";
+  box.scrollIntoView({ behavior: "smooth", block: "center" });
+}
+
+/* Tidio methods must be called after the chat's ready event. If the
+   API exists but is not ready yet, wait briefly for it; give up to
+   the fallback after 3 seconds. */
+function trySendToTidio(text, done){
+  var api = window.tidioChatApi;
+  if(!api || typeof api.messageFromVisitor !== "function"){ done(false); return; }
+  function attempt(){
+    try{
+      if(typeof api.open === "function") api.open();
+      api.messageFromVisitor(text);
+      return true;
+    }catch(e){ return false; }
+  }
+  if(tidioReady){ done(attempt()); return; }
+  var finished = false;
+  var timer = setTimeout(function(){ finish(false); }, 3000);
+  var poll = setInterval(function(){ if(tidioReady) finish(attempt()); }, 200);
+  function finish(ok){
+    if(finished) return;
+    finished = true;
+    clearTimeout(timer); clearInterval(poll);
+    done(ok);
+  }
+  if(typeof api.on === "function"){ try{ api.on("ready", function(){ tidioReady = true; }); }catch(e){} }
+}
+
+function askChatbot(){
+  if(!state) return;
+  var text = tripSummaryText();
+  setChatStatus("Opening the chat…");
+  trySendToTidio(text, function(sent){
+    if(sent){
+      var fb = $("chatFallback"); if(fb) fb.style.display = "none";
+      setChatStatus("Your trip summary has been sent to the chat — type your question there.");
+    } else {
+      try{ var api = window.tidioChatApi; if(api && typeof api.open === "function") api.open(); }catch(e){}
+      setChatStatus("The chat couldn't take the summary automatically — copy it from the box below and paste it into the chat.");
+      showChatFallback(text);
+    }
+  });
+}
+
+document.addEventListener("click", function(e){
+  var b = e.target && e.target.closest ? e.target.closest("[data-ask-chat]") : null;
+  if(b) askChatbot();
+});
+$("copySummaryBtn").addEventListener("click", function(){
+  var ta = $("chatSummaryText");
+  function ok(){ $("copyStatus").textContent = "Copied — now paste it into the chat."; }
+  function manual(){ ta.focus(); ta.select(); $("copyStatus").textContent = "Select the text in the box and copy it, then paste it into the chat."; }
+  if(navigator.clipboard && navigator.clipboard.writeText){
+    navigator.clipboard.writeText(ta.value).then(ok).catch(function(){
+      ta.focus(); ta.select();
+      try{ if(document.execCommand("copy")) ok(); else manual(); }catch(e){ manual(); }
+    });
+  } else {
+    ta.focus(); ta.select();
+    try{ if(document.execCommand("copy")) ok(); else manual(); }catch(e){ manual(); }
+  }
+});
+$("chatFallbackClose").addEventListener("click", function(){ $("chatFallback").style.display = "none"; });
 
 /* ---------- build & wiring ---------- */
 function buildFromForm(){
