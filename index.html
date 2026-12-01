@@ -33,6 +33,7 @@ button,[role="button"],select,summary,input:not([type="checkbox"],[type="radio"]
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
 label{display:block;font-size:.82rem;font-weight:600;color:var(--muted);margin-bottom:2px}
 input,select{width:100%;padding:7px 9px;border:1px solid var(--line);border-radius:7px;background:var(--surface);color:var(--ink);font-size:1rem}
+input.invalid,select.invalid{border-color:#b3261e;outline:2px solid rgba(179,38,30,.35);outline-offset:0}
 .buildbtn{margin-top:12px;background:var(--accent);color:var(--accent-ink);border:none;border-radius:8px;padding:10px 22px;font-size:1rem;font-weight:700;cursor:pointer;min-height:44px}
 .buildbtn:disabled{opacity:.6}
 .tabs{display:flex;flex-wrap:wrap;gap:6px;margin-top:16px}
@@ -67,7 +68,29 @@ th{font-size:.82rem;color:var(--muted)}
 .askbtn{background:var(--surface);color:var(--accent);border:1.5px solid var(--accent);border-radius:8px;padding:8px 16px;font-weight:700;cursor:pointer;min-height:40px;font-size:.95rem}
 .askbtn:hover{background:var(--accent);color:var(--accent-ink)}
 #chatSummaryText{width:100%;padding:10px;border:1px solid var(--line);border-radius:7px;background:var(--surface);color:var(--ink);font:inherit;font-size:.9rem;line-height:1.45;resize:vertical}
+.pdfbtn{background:var(--accent);color:var(--accent-ink);border:1.5px solid var(--accent);border-radius:8px;padding:8px 16px;font-weight:700;cursor:pointer;min-height:40px;font-size:.95rem}
+.pdfbtn:hover{opacity:.9}
 footer{color:var(--muted);font-size:.85rem;margin-top:28px}
+.printfoot{display:none}
+@page{size:A4;margin:14mm}
+@media print{
+  body{background:#fff;color:#000;font-size:11pt}
+  .wrap{max-width:none;padding:0}
+  h1,.lede,#loading,#loadError,#startMsg,#chatFallback,#tripForm,#tabsBar,footer,button,.changebox,#tidio-chat,#tidio-chat-iframe,iframe[src*="tidio"]{display:none!important}
+  .summary{position:static;box-shadow:none;border:none;border-bottom:2px solid #000;border-radius:0;padding:0 0 10px;margin:0 0 6px}
+  .panel{display:block!important}
+  .card{border:none;border-radius:0;padding:10px 0;margin-top:8px}
+  details.day{break-inside:avoid;page-break-inside:avoid;border:1px solid #bbb;border-radius:0;margin-top:8px}
+  details.day summary{padding:8px 10px}
+  .slot{break-inside:avoid;padding:6px 10px;border-top:1px solid #ddd}
+  .hotel{break-inside:avoid;border:1px solid #bbb;border-radius:0}
+  .note,.oknote{break-inside:avoid;background:#fff;border:1px solid #bbb}
+  tr{break-inside:avoid}
+  a{color:#000}
+  #panel-itinerary>p.small,#panel-itinerary .card{display:none!important}
+  .panel h2{margin-top:14px}
+  .printfoot{display:block;position:fixed;bottom:0;left:0;right:0;text-align:center;font-size:9pt;color:#444;border-top:1px solid #bbb;padding-top:4px}
+}
 </style>
 </head>
 <body>
@@ -80,6 +103,7 @@ footer{color:var(--muted);font-size:.85rem;margin-top:28px}
 
   <div id="app" style="display:none">
     <div class="summary prebuild" id="summaryBar"></div>
+    <div class="printfoot" id="printFoot" aria-hidden="true"></div>
 
     <div id="startMsg" class="card">
       <h2>No trip yet</h2>
@@ -97,7 +121,7 @@ footer{color:var(--muted);font-size:.85rem;margin-top:28px}
       </div>
     </div>
 
-    <form class="card" id="tripForm">
+    <form class="card" id="tripForm" novalidate>
       <h2>Plan a trip</h2>
       <div class="grid" style="margin-top:10px">
         <div><label for="fOrigin">From (city / airport)</label><input id="fOrigin" placeholder="e.g. Singapore" required></div>
@@ -165,6 +189,7 @@ function loadSavedTrip(){
     if(!s || !s.form || !s.form.destId || !s.form.dep || !s.form.ret) return null;
     if(!DB.destinations.some(function(d){ return d.id === s.form.destId; })) return null;
     if(!(daysBetween(s.form.dep, s.form.ret) >= 1)) return null;
+    if(daysBetween(todayLocalISO(), s.form.dep) < 0) return null; /* departure is now in the past — the saved trip is no longer valid */
     if(["Economy","Premium Economy","Business"].indexOf(s.form.cabin) < 0) return null;
     if(["food-culture","nature","city","family"].indexOf(s.form.style) < 0) return null;
     if(["relaxed","balanced","packed"].indexOf(s.form.pace) < 0) return null;
@@ -242,6 +267,13 @@ function fmtDateParts(iso, withWeekday){
 }
 function fmtDate(iso){ return fmtDateParts(iso, true); }
 function fmtDateShort(iso){ return fmtDateParts(iso, false); }
+/* "Today" as a plain calendar date in the visitor's own timezone,
+   assembled from local date parts — never through UTC, so the
+   minimum date on the form is correct in every timezone. */
+function todayLocalISO(){
+  var now = new Date();
+  return toISODate({ y: now.getFullYear(), m: now.getMonth()+1, d: now.getDate() });
+}
 
 /* Try the GitHub Pages layout (data/…) first, then the Muse
    artifact layout (assets/data/…). Names the file on failure. */
@@ -356,13 +388,19 @@ function renderSummary(){
   var t = totals();
   var fb = $("chatFallback"); if(fb) fb.style.display = "none"; /* trip changed — any earlier copied summary is stale */
   var budgetNote = "";
-  if(state.budget){ budgetNote = state.total && t.total <= state.budget ? " · Within your "+fmt(state.budget)+" budget" : " · Over your "+fmt(state.budget)+" budget by "+fmt(t.total-state.budget); }
+  if(state.budget){
+    if(t.total <= state.budget) budgetNote = " · Within your "+fmt(state.budget)+" budget";
+    else budgetNote = " · Over your "+fmt(state.budget)+" budget by "+fmt(t.total-state.budget);
+  }
   $("summaryBar").innerHTML =
     '<div class="row"><span class="dest">'+esc(state.origin)+' → '+esc(state.dest.name)+", "+esc(state.dest.country)+'</span>' +
     '<span>'+esc(fmtDate(state.dep))+" → "+esc(fmtDate(state.ret))+" ("+state.days+" days, "+state.nights+" nights)</span>" +
     '<span>'+state.travellers+" traveller"+(state.travellers>1?"s":"")+" · "+state.rooms+" room"+(state.rooms>1?"s":"")+" · "+esc(state.cabin)+'</span></div>' +
     '<div class="row" style="margin-top:4px"><span class="total">Total '+fmt(t.total)+'</span><small>Flights (est.) '+fmt(t.flights)+' · Hotels '+fmt(t.hotels)+' · Transport '+fmt(t.transport)+budgetNote+'</small></div>' +
-    '<div class="row" style="margin-top:8px"><button type="button" class="askbtn" data-ask-chat="1">Ask the chatbot about this trip</button><span class="small" id="chatStatus" role="status"></span></div>';
+    (state.builtAt ? '<div class="row" style="margin-top:2px"><small>Generated on '+esc(state.builtAt)+'</small></div>' : "") +
+    '<div class="row" style="margin-top:8px"><button type="button" class="pdfbtn" data-download-pdf="1">Download as PDF</button><button type="button" class="askbtn" data-ask-chat="1">Ask the chatbot about this trip</button><span class="small" id="chatStatus" role="status"></span></div>';
+  var pf = $("printFoot");
+  if(pf) pf.textContent = state.builtAt ? "One-Stop Travel Planner · Generated on " + state.builtAt : "";
 }
 
 function googleFlightsUrl(){
@@ -440,6 +478,7 @@ function hotelChange(el){
     stay.own = null;
     note = "Back to the listed hotel. Only the price changed.";
   }
+  state.builtAt = new Date().toLocaleString("en-SG"); /* a hotel change rebuilds the trip — restamp it */
   renderSummary(); renderHotels();
   saveTrip();
   var after = totals().total;
@@ -596,6 +635,33 @@ document.addEventListener("click", function(e){
   var b = e.target && e.target.closest ? e.target.closest("[data-ask-chat]") : null;
   if(b) askChatbot();
 });
+
+/* ---------- download as PDF (browser print-to-PDF) ---------- */
+/* One click opens the browser's print dialog; the visitor picks
+   "Save as PDF" there. The @media print stylesheet lays out only
+   the trip itself. Collapsed itinerary days are opened for the
+   printout (and restored afterwards) so no day is missing. */
+function openAllDaysForPrint(){
+  document.querySelectorAll("details.day").forEach(function(d){
+    if(!d.open){ d.setAttribute("data-print-opened","1"); d.open = true; }
+  });
+}
+function restoreDaysAfterPrint(){
+  document.querySelectorAll("details.day[data-print-opened]").forEach(function(d){
+    d.open = false; d.removeAttribute("data-print-opened");
+  });
+}
+function downloadPdf(){
+  if(!state) return;
+  openAllDaysForPrint();
+  window.print();
+}
+document.addEventListener("click", function(e){
+  var b = e.target && e.target.closest ? e.target.closest("[data-download-pdf]") : null;
+  if(b) downloadPdf();
+});
+window.addEventListener("beforeprint", openAllDaysForPrint);
+window.addEventListener("afterprint", restoreDaysAfterPrint);
 $("copySummaryBtn").addEventListener("click", function(){
   var ta = $("chatSummaryText");
   function ok(){ $("copyStatus").textContent = "Copied — now paste it into the chat."; }
@@ -614,22 +680,57 @@ $("chatFallbackClose").addEventListener("click", function(){ $("chatFallback").s
 
 /* ---------- build & wiring ---------- */
 function buildFromForm(savedStays){
-  if(!$("fDest").value){ $("formMsg").textContent = "Please choose a destination."; return; }
-  var dest = destById($("fDest").value);
-  var dep = $("fDep").value, ret = $("fRet").value;
+  /* Validate every field first. If anything is missing or invalid,
+     build nothing, leave any previously built trip untouched, list
+     every problem under the form and highlight the fields at fault. */
   var msg = $("formMsg");
-  if(!dep || !ret || daysBetween(dep, ret) < 1){ msg.textContent = "Please pick a return date at least one day after departure."; return; }
+  var problems = [];
+  var FIELD_IDS = ["fOrigin","fDest","fDep","fRet","fTrav","fRooms","fBudget","fCabin","fStyle","fPace"];
+  FIELD_IDS.forEach(function(id){ $(id).classList.remove("invalid"); });
+  function flag(id, text){ problems.push(text); $(id).classList.add("invalid"); }
+
+  var origin = $("fOrigin").value.trim();
+  if(!origin) flag("fOrigin", "Please fill in your origin city.");
+  var destId = $("fDest").value;
+  if(!destId) flag("fDest", "Please choose a destination.");
+  var dep = $("fDep").value, ret = $("fRet").value;
+  if(!dep) flag("fDep", "Please pick a departure date.");
+  if(!ret) flag("fRet", "Please pick a return date.");
+  if(dep && daysBetween(todayLocalISO(), dep) < 0) flag("fDep", "Departure date cannot be in the past.");
+  if(dep && ret && daysBetween(dep, ret) < 1) flag("fRet", "Return date must be after the departure date.");
+  var travRaw = $("fTrav").value.trim(), travellers = Number(travRaw);
+  if(travRaw === "" || !isFinite(travellers) || Math.floor(travellers) !== travellers || travellers < 1)
+    flag("fTrav", "Travellers must be a whole number of 1 or more.");
+  var roomsRaw = $("fRooms").value.trim(), rooms = Number(roomsRaw);
+  if(roomsRaw === "" || !isFinite(rooms) || Math.floor(rooms) !== rooms || rooms < 1)
+    flag("fRooms", "Rooms must be a whole number of 1 or more.");
+  var budgetRaw = $("fBudget").value.trim(), budget = 0;
+  if(budgetRaw !== ""){
+    budget = Number(budgetRaw);
+    if(!isFinite(budget) || budget < 0) flag("fBudget", "Budget must be a number of 0 or more.");
+  }
+  if(!$("fCabin").value) flag("fCabin", "Please choose a cabin.");
+  if(!$("fStyle").value) flag("fStyle", "Please choose a travel style.");
+  if(!$("fPace").value) flag("fPace", "Please choose a pace.");
+
+  if(problems.length){
+    msg.innerHTML = "Please fix the following before building your plan:" +
+      problems.map(function(p){ return "<br>• " + esc(p); }).join("");
+    return;
+  }
   msg.textContent = "";
+  var dest = destById(destId);
   var nights = daysBetween(dep, ret);
   state = {
-    origin: $("fOrigin").value.trim() || "Singapore",
+    origin: origin,
     dest: dest, dep: dep, ret: ret,
     days: nights + 1, nights: nights,
-    travellers: Math.max(1, +$("fTrav").value || 1),
-    rooms: Math.max(1, +$("fRooms").value || 1),
+    travellers: travellers,
+    rooms: rooms,
     cabin: $("fCabin").value,
-    budget: +$("fBudget").value || 0,
+    budget: budget,
     style: $("fStyle").value, pace: $("fPace").value,
+    builtAt: new Date().toLocaleString("en-SG"),
     stays: (savedStays && savedStays.length) ? restoreStays(dest, nights, savedStays) : defaultStays(dest, nights)
   };
   renderSummary();
@@ -637,7 +738,7 @@ function buildFromForm(savedStays){
   renderFlights(); renderHotels(); renderTransport(); renderAlerts(); renderWeather();
   showTripUI();
   saveTrip();
-  $("builtAt").textContent = "Built " + new Date().toLocaleString("en-SG") + " — rebuilt in your browser from the seed files.";
+  $("builtAt").textContent = "Built " + state.builtAt + " — rebuilt in your browser from the seed files.";
 }
 
 document.querySelectorAll(".tab").forEach(function(btn){
@@ -648,6 +749,22 @@ document.querySelectorAll(".tab").forEach(function(btn){
     $("panel-"+btn.getAttribute("data-tab")).classList.add("active");
   });
 });
+/* Keep past dates out of the form: both date inputs start at today
+   (the visitor's local calendar date), and the return date's minimum
+   follows the chosen departure date so it can't precede it. */
+function setDateMins(){
+  var today = todayLocalISO();
+  $("fDep").min = today;
+  var dep = $("fDep").value;
+  $("fRet").min = (dep && dep > today) ? dep : today;
+}
+$("fDep").addEventListener("change", setDateMins);
+/* Clear a field's error highlight as soon as the visitor edits it. */
+["fOrigin","fDest","fDep","fRet","fTrav","fRooms","fBudget","fCabin","fStyle","fPace"].forEach(function(id){
+  var el = $(id);
+  el.addEventListener("input", function(){ el.classList.remove("invalid"); });
+  el.addEventListener("change", function(){ el.classList.remove("invalid"); });
+});
 $("tripForm").addEventListener("submit", function(e){ e.preventDefault(); buildFromForm(); });
 
 loadAll().then(function(){
@@ -655,6 +772,7 @@ loadAll().then(function(){
   DB.destinations.forEach(function(d){ var o = document.createElement("option"); o.value = d.id; o.textContent = d.name + " — " + d.country; sel.appendChild(o); });
   $("loading").style.display = "none";
   $("app").style.display = "block";
+  setDateMins();
   /* Restore the visitor's own last trip if this browser has one;
      otherwise stay on the blank start — no sample trip is built. */
   var saved = loadSavedTrip();
