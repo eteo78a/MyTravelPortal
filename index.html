@@ -202,9 +202,46 @@ function showTripUI(){
 function $(id){ return document.getElementById(id); }
 function esc(s){ return String(s==null?"":s).replace(/[&<>"']/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];}); }
 function fmt(n){ return "S$" + Math.round(n).toLocaleString("en-SG"); }
-function fmtDate(iso){ var d=new Date(iso+"T00:00:00"); return d.toLocaleDateString("en-SG",{weekday:"short",day:"numeric",month:"short",year:"numeric"}); }
-function daysBetween(a,b){ return Math.round((new Date(b+"T00:00:00")-new Date(a+"T00:00:00"))/86400000); }
-function addDays(iso,n){ var d=new Date(iso+"T00:00:00"); d.setDate(d.getDate()+n); return d.toISOString().slice(0,10); }
+/* ---------- calendar dates ----------
+   Trip dates are plain calendar dates — a day at the destination —
+   never moments in time. They are parsed into year/month/day parts,
+   and all arithmetic and formatting works on those parts alone:
+   nothing passes through a timestamp, UTC, or the visitor's
+   timezone, so "Fri 12 Mar 2027" reads the same everywhere. */
+var WEEKDAYS = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
+var MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+var MONTHS_LONG = ["January","February","March","April","May","June","July","August","September","October","November","December"];
+function parseDate(iso){ var p = String(iso).split("-"); return { y:+p[0], m:+p[1], d:+p[2] }; }
+function pad2(n){ return (n<10?"0":"")+n; }
+function toISODate(p){ return p.y+"-"+pad2(p.m)+"-"+pad2(p.d); }
+/* Serial day number of a calendar date (days since 1970-01-01),
+   from pure integer arithmetic on the parts. */
+function dayNumber(y, m, d){
+  var yy = m <= 2 ? y-1 : y;
+  var era = Math.floor(yy/400);
+  var yoe = yy - era*400;
+  var mp = (m + 9) % 12;
+  var doy = Math.floor((153*mp+2)/5) + d - 1;
+  var doe = yoe*365 + Math.floor(yoe/4) - Math.floor(yoe/100) + doy;
+  return era*146097 + doe - 719468;
+}
+function daysInMonth(y, m){ return [31, ((y%4===0 && y%100!==0) || y%400===0) ? 29 : 28, 31,30,31,30,31,31,30,31,30,31][m-1]; }
+function daysBetween(a, b){ var pa=parseDate(a), pb=parseDate(b); return dayNumber(pb.y,pb.m,pb.d) - dayNumber(pa.y,pa.m,pa.d); }
+/* Add days by stepping the calendar day itself, rolling over
+   month and year ends — never by adding time to a timestamp. */
+function addDays(iso, n){
+  var p = parseDate(iso), d = p.d + n, m = p.m, y = p.y;
+  while(d > daysInMonth(y, m)){ d -= daysInMonth(y, m); m++; if(m > 12){ m = 1; y++; } }
+  while(d < 1){ m--; if(m < 1){ m = 12; y--; } d += daysInMonth(y, m); }
+  return toISODate({ y:y, m:m, d:d });
+}
+function fmtDateParts(iso, withWeekday){
+  var p = parseDate(iso);
+  var wd = WEEKDAYS[(((dayNumber(p.y,p.m,p.d) + 4) % 7) + 7) % 7]; /* day 0, 1970-01-01, was a Thursday */
+  return (withWeekday ? wd + " " : "") + p.d + " " + MONTHS[p.m-1] + " " + p.y;
+}
+function fmtDate(iso){ return fmtDateParts(iso, true); }
+function fmtDateShort(iso){ return fmtDateParts(iso, false); }
 
 /* Try the GitHub Pages layout (data/…) first, then the Muse
    artifact layout (assets/data/…). Names the file on failure. */
@@ -429,7 +466,7 @@ function renderAlerts(){
   var html = '<div class="card"><h2>Alerts</h2>';
   if(list.length){
     list.forEach(function(a){
-      html += '<div class="note"><strong>'+esc(a.title)+'</strong> <span class="small">(from '+esc(new Date(a.effectiveDate+"T00:00:00").toLocaleDateString("en-SG",{day:"numeric",month:"short",year:"numeric"}))+')</span><p style="margin:6px 0">'+esc(a.text)+'</p><p class="small">Source: <a target="_blank" rel="noopener" href="'+esc(a.sourceUrl)+'">'+esc(a.sourceName)+'</a></p></div>';
+      html += '<div class="note"><strong>'+esc(a.title)+'</strong> <span class="small">(from '+esc(fmtDateShort(a.effectiveDate))+')</span><p style="margin:6px 0">'+esc(a.text)+'</p><p class="small">Source: <a target="_blank" rel="noopener" href="'+esc(a.sourceUrl)+'">'+esc(a.sourceName)+'</a></p></div>';
     });
   } else {
     html += '<p>No sourced alerts are on file for '+esc(state.dest.name)+' in data/alerts.json.</p><p class="small">Before you travel, check the official tourism board for '+esc(state.dest.country)+' and your government travel advice — for Singapore travellers, <a target="_blank" rel="noopener" href="https://www.mfa.gov.sg/">the Ministry of Foreign Affairs</a>. This planner only shows alerts that carry a real source; it does not invent them.</p>';
@@ -445,15 +482,16 @@ function wmoText(code){
 }
 function renderWeather(){
   var dest = state.dest, panel = $("panel-weather");
-  var today = new Date(); today.setHours(0,0,0,0);
-  var start = new Date(state.dep+"T00:00:00");
-  var daysAhead = Math.round((start - today)/86400000);
-  var month = String(start.getMonth()+1);
+  var now = new Date();
+  var todayIso = toISODate({ y: now.getFullYear(), m: now.getMonth()+1, d: now.getDate() });
+  var depParts = parseDate(state.dep);
+  var daysAhead = daysBetween(todayIso, state.dep);
+  var month = String(depParts.m);
   var seasonal = dest.typicalWeatherByMonth[month];
   if(daysAhead > 15){
     panel.innerHTML = '<div class="card"><h2>Weather — '+esc(dest.name)+'</h2>' +
       '<p>Your trip starts in '+daysAhead+' days, beyond Open-Meteo\'s 16-day forecast range, so no live forecast exists for these dates yet. Check back closer to departure.</p>' +
-      (seasonal ? '<div class="oknote"><strong>SEASONAL OUTLOOK</strong> (typical for '+esc(start.toLocaleDateString("en-SG",{month:"long"}))+', from data/destinations.json — not a forecast)<br>Temperatures: '+esc(seasonal.tempRange)+'<br>'+esc(seasonal.rainNote)+'</div>' : "") + '</div>';
+      (seasonal ? '<div class="oknote"><strong>SEASONAL OUTLOOK</strong> (typical for '+esc(MONTHS_LONG[depParts.m-1])+', from data/destinations.json — not a forecast)<br>Temperatures: '+esc(seasonal.tempRange)+'<br>'+esc(seasonal.rainNote)+'</div>' : "") + '</div>';
     return;
   }
   panel.innerHTML = '<div class="card"><h2>Weather — '+esc(dest.name)+'</h2><p>Fetching live forecast from Open-Meteo…</p></div>';
