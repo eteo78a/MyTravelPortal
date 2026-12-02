@@ -831,8 +831,8 @@ function buildFromForm(savedStays){
   if(dep && daysBetween(todayLocalISO(), dep) < 0) flag("fDep", "Departure date cannot be in the past.");
   if(dep && ret && daysBetween(dep, ret) < 1) flag("fRet", "Return date must be after the departure date.");
   var travRaw = $("fTrav").value.trim(), travellers = Number(travRaw);
-  if(travRaw === "" || !isFinite(travellers) || Math.floor(travellers) !== travellers || travellers < 1)
-    flag("fTrav", "Travellers must be a whole number of 1 or more.");
+  if(travRaw === "" || !isFinite(travellers) || Math.floor(travellers) !== travellers || travellers < 1 || travellers > 12)
+    flag("fTrav", "Travellers must be a whole number between 1 and 12.");
   var roomsRaw = $("fRooms").value.trim(), rooms = Number(roomsRaw);
   if(roomsRaw === "" || !isFinite(rooms) || Math.floor(rooms) !== rooms || rooms < 1)
     flag("fRooms", "Rooms must be a whole number of 1 or more.");
