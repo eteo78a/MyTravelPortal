@@ -56,6 +56,19 @@ th{font-size:.82rem;color:var(--muted)}
 .est{color:var(--est);font-weight:700;font-size:.78rem;letter-spacing:.03em}
 .note{background:var(--warn-bg);border-radius:8px;padding:10px 12px;margin-top:10px;font-size:.93rem}
 .oknote{background:var(--surface2);border-radius:8px;padding:10px 12px;margin-top:10px;font-size:.93rem}
+.expectbox{border:1px solid var(--line);border-radius:8px;padding:12px 14px;margin-top:14px;font-size:.93rem}
+.expectbox h3{font-size:1.02rem}
+.expectbox ul{margin:6px 0 0;padding-left:20px}
+.expectbox li{margin-top:4px}
+.cite{display:inline-block;background:var(--surface2);border:1px solid var(--line);border-radius:999px;padding:0 8px;font-size:.75rem;line-height:1.5;color:var(--muted);margin-left:6px;vertical-align:baseline}
+.cite-main{white-space:nowrap}
+.cite a{color:var(--accent);font-weight:600;text-decoration:none}
+.cite a:hover{text-decoration:underline}
+.cite-plus{background:none;border:none;color:var(--accent);font:inherit;font-size:.75rem;font-weight:700;cursor:pointer;padding:0 0 0 4px;min-height:0;line-height:1.5}
+.cite-others a{font-weight:400}
+.wxlist{margin:8px 0 0;padding-left:20px}
+.wxlist li{margin-top:6px}
+.wxlist ul{margin-top:4px;padding-left:20px}
 .hotel{border:1px solid var(--line);border-radius:var(--radius);padding:14px;margin-top:12px;background:var(--surface)}
 .hotel h3{font-size:1.05rem}
 .changebox{background:var(--surface2);border-radius:8px;padding:12px;margin-top:10px}
@@ -84,19 +97,21 @@ footer{color:var(--muted);font-size:.85rem;margin-top:28px}
   details.day summary{padding:8px 10px}
   .slot{break-inside:avoid;padding:6px 10px;border-top:1px solid #ddd}
   .hotel{break-inside:avoid;border:1px solid #bbb;border-radius:0}
-  .note,.oknote{break-inside:avoid;background:#fff;border:1px solid #bbb}
+  .note,.oknote,.expectbox{break-inside:avoid;background:#fff;border:1px solid #bbb}
   tr{break-inside:avoid}
   a{color:#000}
   #panel-itinerary>p.small,#panel-itinerary .card{display:none!important}
   .panel h2{margin-top:14px}
   .printfoot{display:block;position:fixed;bottom:0;left:0;right:0;text-align:center;font-size:9pt;color:#444;border-top:1px solid #bbb;padding-top:4px}
+  .cite-plus{display:none}
+  .cite-others[hidden]{display:inline!important}
 }
 </style>
 </head>
 <body>
 <div class="wrap">
   <h1>One-Stop Travel Planner</h1>
-  <p class="lede">GitHub version — a single static page. It rebuilds your trip in the browser from three seed files (<em>data/destinations.json</em>, <em>data/hotels.json</em>, <em>data/alerts.json</em>), fetches live weather from Open-Meteo, and links out for live flight and hotel prices. Totals cover only flights, hotels and transport — the fixed items that can be confirmed.</p>
+  <p class="lede">GitHub version — a single static page. It rebuilds your trip in the browser from three seed files (<em>data/destinations.json</em>, <em>data/hotels.json</em>, <em>data/alerts.json</em>), shows sourced what-to-expect weather notes from the seed data, and links out for live flight and hotel prices. Totals cover only flights, hotels and transport — the fixed items that can be confirmed.</p>
 
   <div id="loading" class="card">Loading trip data…</div>
   <div id="loadError" class="err" style="display:none"></div>
@@ -156,7 +171,7 @@ footer{color:var(--muted);font-size:.85rem;margin-top:28px}
     <section class="panel prebuild" id="panel-weather"></section>
     <section class="panel prebuild" id="panel-alerts"></section>
 
-    <footer>Estimates are labelled as such and are never live prices — use the Google Flights and Booking.com links for live fares. Weather is fetched live from Open-Meteo when your dates are within forecast range; further out, the seasonal outlook from the seed data is shown and labelled. Destination, hotel and alert content lives only in the three files under <em>data/</em> — edit those files to update the planner, no code change needed.</footer>
+    <footer>Estimates are labelled as such and are never live prices — use the Google Flights and Booking.com links for live fares. Weather notes in the Weather tab are reference information from the seed data, not a forecast. Destination, hotel and alert content lives only in the three files under <em>data/</em> — edit those files to update the planner, no code change needed.</footer>
   </div>
 </div>
 <script>
@@ -514,37 +529,119 @@ function renderAlerts(){
   $("panel-alerts").innerHTML = html;
 }
 
-/* ---------- weather (live, client-side) ---------- */
-function wmoText(code){
-  var m = {0:"Clear sky",1:"Mainly clear",2:"Partly cloudy",3:"Overcast",45:"Fog",48:"Fog",51:"Light drizzle",53:"Drizzle",55:"Drizzle",61:"Light rain",63:"Rain",65:"Heavy rain",71:"Light snow",73:"Snow",75:"Heavy snow",80:"Light showers",81:"Showers",82:"Violent showers",95:"Thunderstorm",96:"Thunderstorm with hail",99:"Thunderstorm with hail"};
-  return m[code] || "Mixed conditions";
+/* ---------- weather (reference notes from the seed data) ---------- */
+/* The Weather tab shows only reference information built from
+   data/destinations.json: a short summary paragraph for the trip
+   dates, the destination's "what to expect" bullets for the trip
+   month where the seed file has them, and the sources behind them.
+   There is no live fetch and no day-by-day forecast. Citation chips
+   are links: the named source opens its page, and the "+N" expands
+   to the other sources behind that same point, each linked too.
+   A source with no verified page in the seed data (url: null) links
+   to the sources line at the bottom of the tab instead. */
+var WEEKDAYS_LONG = ["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"];
+function fmtDateLong(iso, withYear){
+  var p = parseDate(iso);
+  var wd = WEEKDAYS_LONG[(((dayNumber(p.y,p.m,p.d) + 4) % 7) + 7) % 7]; /* day 0, 1970-01-01, was a Thursday */
+  return wd + ", " + p.d + " " + MONTHS_LONG[p.m-1] + (withYear ? " " + p.y : "");
+}
+function tripRangeShort(){
+  var a = parseDate(state.dep), b = parseDate(state.ret);
+  if(a.y === b.y && a.m === b.m) return a.d + "–" + b.d + " " + MONTHS[a.m-1] + " " + a.y;
+  return fmtDateShort(state.dep) + " – " + fmtDateShort(state.ret);
+}
+function cToF(c){ return Math.round(c * 9 / 5 + 32); }
+/* "24–31°C" → "75–88 °F"; returns "" when the range can't be parsed. */
+function tempRangeF(range){
+  var m = String(range).match(/(-?\d+)\s*–\s*(-?\d+)/);
+  if(!m) return "";
+  return cToF(+m[1]) + "–" + cToF(+m[2]) + " °F";
+}
+var citeSeq = 0;
+function sourceUrl(entry, name){
+  var found = null;
+  (entry.sources || []).forEach(function(s){ if(s && s.name === name) found = s; });
+  return found ? (found.url || null) : null;
+}
+function citeLink(entry, name, urlOverride){
+  var url = urlOverride || sourceUrl(entry, name);
+  if(url) return '<a href="'+esc(url)+'" target="_blank" rel="noopener">'+esc(name)+'</a>';
+  return '<a href="#weather-sources">'+esc(name)+'</a>';
+}
+function citeChip(entry, cite){
+  if(!cite || !cite.primary) return "";
+  var others = cite.others || [];
+  var html = '<span class="cite"><span class="cite-main">'+citeLink(entry, cite.primary, cite.primaryUrl);
+  if(others.length){
+    var id = "cite-others-"+(++citeSeq);
+    html += '<button type="button" class="cite-plus" data-cite-toggle="1" aria-expanded="false" aria-controls="'+id+'" aria-label="Show '+others.length+' more source'+(others.length>1?"s":"")+' behind this point">+'+others.length+'</button></span>';
+    html += '<span class="cite-others" id="'+id+'" hidden> · Also: '+others.map(function(n){ return citeLink(entry, n); }).join(", ")+'</span></span>';
+  } else {
+    html += '</span></span>';
+  }
+  return html;
+}
+function citeChips(entry, cites){
+  if(!cites || !cites.length) return "";
+  return " " + cites.map(function(c){ return citeChip(entry, c); }).join(" ");
+}
+document.addEventListener("click", function(e){
+  var b = e.target && e.target.closest ? e.target.closest("[data-cite-toggle]") : null;
+  if(!b) return;
+  var box = document.getElementById(b.getAttribute("aria-controls"));
+  if(!box) return;
+  if(box.hasAttribute("hidden")){ box.removeAttribute("hidden"); b.setAttribute("aria-expanded","true"); }
+  else { box.setAttribute("hidden",""); b.setAttribute("aria-expanded","false"); }
+});
+function weatherSummary(entry){
+  var dest = state.dest;
+  var sameYear = parseDate(state.dep).y === parseDate(state.ret).y;
+  var from = "From " + fmtDateLong(state.dep, !sameYear) + " to " + fmtDateLong(state.ret, true) + ", ";
+  if(entry && entry.summary && entry.summary.text){
+    var text = entry.summary.text.split("{destination}").join(dest.name);
+    return esc(from + text) + (entry.summary.cite ? citeChips(entry, [entry.summary.cite]) : "");
+  }
+  var depParts = parseDate(state.dep);
+  var seasonal = dest.typicalWeatherByMonth[String(depParts.m)];
+  if(seasonal){
+    var f = tempRangeF(seasonal.tempRange);
+    var range = String(seasonal.tempRange).replace("°C", " °C");
+    return esc(from + "expect typical " + MONTHS_LONG[depParts.m-1] + " weather in " + dest.name +
+      " with temperatures around " + range + (f ? " (" + f + ")" : "") + " — " + seasonal.rainNote);
+  }
+  return esc(from + "no typical-weather summary is on file for " + dest.name + " in " +
+    MONTHS_LONG[depParts.m-1] + " in data/destinations.json.");
 }
 function renderWeather(){
   var dest = state.dest, panel = $("panel-weather");
-  var now = new Date();
-  var todayIso = toISODate({ y: now.getFullYear(), m: now.getMonth()+1, d: now.getDate() });
-  var depParts = parseDate(state.dep);
-  var daysAhead = daysBetween(todayIso, state.dep);
-  var month = String(depParts.m);
-  var seasonal = dest.typicalWeatherByMonth[month];
-  if(daysAhead > 15){
-    panel.innerHTML = '<div class="card"><h2>Weather — '+esc(dest.name)+'</h2>' +
-      '<p>Your trip starts in '+daysAhead+' days, beyond Open-Meteo\'s 16-day forecast range, so no live forecast exists for these dates yet. Check back closer to departure.</p>' +
-      (seasonal ? '<div class="oknote"><strong>SEASONAL OUTLOOK</strong> (typical for '+esc(MONTHS_LONG[depParts.m-1])+', from data/destinations.json — not a forecast)<br>Temperatures: '+esc(seasonal.tempRange)+'<br>'+esc(seasonal.rainNote)+'</div>' : "") + '</div>';
-    return;
+  var month = String(parseDate(state.dep).m);
+  var entry = (dest.whatToExpect && dest.whatToExpect[month]) || null;
+  citeSeq = 0;
+  var html = '<div class="card"><h2>Weather — '+esc(dest.name)+'</h2>';
+  html += '<p style="margin:4px 0 0">'+esc(state.origin)+' → '+esc(dest.name)+', '+esc(dest.country)+' · '+esc(fmtDate(state.dep))+' → '+esc(fmtDate(state.ret))+'</p>';
+  html += '<p style="margin:10px 0 0">'+weatherSummary(entry)+'</p>';
+  if(entry && entry.bullets && entry.bullets.length){
+    html += '<h3 style="margin-top:16px">What to expect ('+esc(tripRangeShort())+')</h3><ul class="wxlist">';
+    entry.bullets.forEach(function(b){
+      html += '<li><strong>'+esc(b.title)+(b.text ? ':' : '')+'</strong>'+(b.text ? ' '+esc(b.text) : '')+citeChips(entry, b.cites);
+      if(b.regions && b.regions.length){
+        html += '<ul>';
+        b.regions.forEach(function(r){
+          html += '<li><strong>'+esc(r.area)+':</strong> '+esc(r.text)+citeChips(entry, r.cites)+'</li>';
+        });
+        html += '</ul>';
+      }
+      html += '</li>';
+    });
+    html += '</ul>';
+    var names = (entry.sources || []).map(function(s){ return s.name; });
+    html += '<p class="small" id="weather-sources" style="margin:12px 0 0">Sources: '+esc(names.join(", "))+(entry.sourceNote ? ', '+esc(entry.sourceNote) : '')+'.</p>';
+  } else {
+    html += '<p class="small" id="weather-sources" style="margin:12px 0 0">Sources: data/destinations.json — typical weather by month.</p>';
   }
-  panel.innerHTML = '<div class="card"><h2>Weather — '+esc(dest.name)+'</h2><p>Fetching live forecast from Open-Meteo…</p></div>';
-  var url = "https://api.open-meteo.com/v1/forecast?latitude="+dest.latitude+"&longitude="+dest.longitude+
-    "&daily=temperature_2m_max,temperature_2m_min,precipitation_sum,weather_code&timezone=auto&start_date="+state.dep+"&end_date="+state.ret;
-  fetch(url).then(function(r){ if(!r.ok) throw new Error("bad"); return r.json(); }).then(function(j){
-    var d = j.daily, rows = "";
-    for(var i=0;i<d.time.length;i++){
-      rows += "<tr><td>"+esc(fmtDate(d.time[i]))+"</td><td>"+esc(wmoText(d.weather_code[i]))+"</td><td class='num'>"+Math.round(d.temperature_2m_min[i])+"–"+Math.round(d.temperature_2m_max[i])+" °C</td><td class='num'>"+(d.precipitation_sum[i]==null?"—":d.precipitation_sum[i]+" mm")+"</td></tr>";
-    }
-    panel.innerHTML = '<div class="card"><h2>Weather — '+esc(dest.name)+'</h2><p class="small">Live forecast from Open-Meteo, fetched '+esc(new Date().toLocaleString("en-SG"))+'.</p><table><tr><th>Day</th><th>Conditions</th><th class="num">Temp</th><th class="num">Rain</th></tr>'+rows+"</table></div>";
-  }).catch(function(){
-    panel.innerHTML = '<div class="card"><h2>Weather — '+esc(dest.name)+'</h2><p>The live forecast could not be loaded from Open-Meteo just now, so none is shown rather than an invented one. '+(seasonal?'Typical for this month (seasonal outlook, not a forecast): '+esc(seasonal.tempRange)+' — '+esc(seasonal.rainNote):"")+'</p></div>';
-  });
+  html += '<p class="small" style="margin:4px 0 0">This is reference information for planning, not a forecast.</p>';
+  html += '</div>';
+  panel.innerHTML = html;
 }
 
 /* ---------- ask the chatbot (Tidio) ---------- */
