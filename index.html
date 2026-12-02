@@ -111,7 +111,7 @@ footer{color:var(--muted);font-size:.85rem;margin-top:28px}
 <body>
 <div class="wrap">
   <h1>One-Stop Travel Planner</h1>
-  <p class="lede">GitHub version — a single static page. It rebuilds your trip in the browser from three seed files (<em>data/destinations.json</em>, <em>data/hotels.json</em>, <em>data/alerts.json</em>), shows sourced what-to-expect weather notes from the seed data, and links out for live flight and hotel prices. Totals cover only flights, hotels and transport — the fixed items that can be confirmed.</p>
+  <p class="lede">GitHub version — a single static page. It rebuilds your trip in the browser from three seed files, shows sourced what-to-expect weather notes from the seed data, and links out for live flight and hotel prices. Totals cover only flights, hotels and transport — the fixed items that can be confirmed.</p>
 
   <div id="loading" class="card">Loading trip data…</div>
   <div id="loadError" class="err" style="display:none"></div>
@@ -171,7 +171,7 @@ footer{color:var(--muted);font-size:.85rem;margin-top:28px}
     <section class="panel prebuild" id="panel-weather"></section>
     <section class="panel prebuild" id="panel-alerts"></section>
 
-    <footer>Estimates are labelled as such and are never live prices — use the Google Flights and Booking.com links for live fares. Weather notes in the Weather tab are reference information from the seed data, not a forecast. Destination, hotel and alert content lives only in the three files under <em>data/</em> — edit those files to update the planner, no code change needed.</footer>
+    <footer>Estimates are labelled as such and are never live prices — use the Google Flights and Booking.com links for live fares. Weather notes in the Weather tab are reference information from the seed data, not a forecast. Destination, hotel and alert content lives only in the three seed files — edit those files to update the planner, no code change needed.</footer>
   </div>
 </div>
 <script>
@@ -393,8 +393,7 @@ function buildItinerary(){
     if(i===state.days-1) html += '<div class="slot"><div class="time">Depart</div><div><p><strong>Departure day</strong> — check out and transfer to '+esc(dest.airportNames)+' for your flight home.</p></div></div>';
     html += "</details>";
   });
-  html += '<p class="small" style="margin-top:10px">Days start '+(open?"expanded on short trips (2–3 days)":"collapsed on longer trips (4+ days)")+'. Tap a day to open it. Places, timings and directions all come from data/destinations.json, ordered to favour your chosen style ('+esc(style.replace("-"," & "))+').</p>';
-  html += '<div class="card" style="margin-top:12px"><h3>Questions about this trip?</h3><p class="small" style="margin:6px 0 10px">Send a summary of this exact plan — destination, dates, hotels and total — to the chatbot, then ask it anything about your trip.</p><button type="button" class="askbtn" data-ask-chat="1">Ask the chatbot about this trip</button></div>';
+  html += '<p class="small" style="margin-top:10px">Days start '+(open?"expanded on short trips (2–3 days)":"collapsed on longer trips (4+ days)")+'. Tap a day to open it.</p>';
   return html;
 }
 
@@ -410,7 +409,7 @@ function renderSummary(){
   $("summaryBar").innerHTML =
     '<div class="row"><span class="dest">'+esc(state.origin)+' → '+esc(state.dest.name)+", "+esc(state.dest.country)+'</span>' +
     '<span>'+esc(fmtDate(state.dep))+" → "+esc(fmtDate(state.ret))+" ("+state.days+" days, "+state.nights+" nights)</span>" +
-    '<span>'+state.travellers+" traveller"+(state.travellers>1?"s":"")+" · "+state.rooms+" room"+(state.rooms>1?"s":"")+" · "+esc(state.cabin)+'</span></div>' +
+    '<span>'+state.travellers+" traveller"+(state.travellers>1?"s":"")+" · "+state.rooms+" room"+(state.rooms>1?"s":"")+" · "+esc(state.cabin)+" · "+esc(styleLabel(state.style))+" · "+esc(paceLabel(state.pace))+" pace"+'</span></div>' +
     '<div class="row" style="margin-top:4px"><span class="total">Total '+fmt(t.total)+'</span><small>Flights (est.) '+fmt(t.flights)+' · Hotels '+fmt(t.hotels)+' · Transport '+fmt(t.transport)+budgetNote+'</small></div>' +
     (state.builtAt ? '<div class="row" style="margin-top:2px"><small>Generated on '+esc(state.builtAt)+'</small></div>' : "") +
     '<div class="row" style="margin-top:8px"><button type="button" class="pdfbtn" data-download-pdf="1">Download as PDF</button><button type="button" class="askbtn" data-ask-chat="1">Ask the chatbot about this trip</button><span class="small" id="chatStatus" role="status"></span></div>';
@@ -432,13 +431,14 @@ function renderFlights(){
   $("panel-flights").innerHTML = '<div class="card"><h2>Flights</h2>' +
     '<div class="kv"><span>'+esc(state.origin)+' → '+esc(state.dest.airportNames)+', return</span><span class="num"><span class="est">ESTIMATE</span> '+fmt(t.flights)+'</span></div>' +
     '<p class="small">'+esc(state.dest.flightEstimateBasis)+' Basis: per-person estimate × '+state.travellers+' traveller(s), cabin: '+esc(state.cabin)+'.</p>' +
+    '<p class="small">Flight prices shown are estimated prices for planning.</p>' +
     '<a class="biglink" target="_blank" rel="noopener" href="'+googleFlightsUrl()+'">Check live fares on Google Flights →</a>' +
     '<p class="small">The link carries your exact route, dates, travellers and cabin, so the prices you see there are live. This page never presents an estimate as a live fare.</p></div>';
 }
 
 function renderHotels(){
   var dest = state.dest, hotels = DB.hotels[dest.id] || [];
-  var html = '<div class="card"><h2>Hotels</h2><p class="small">Prices below are <span class="est">SAMPLE</span> nightly rates from data/hotels.json, for planning only. <a target="_blank" rel="noopener" href="'+bookingUrl()+'">Check live prices on Booking.com</a> for your exact dates.</p>';
+  var html = '<div class="card"><h2>Hotels</h2><p class="small">Prices below are <span class="est">SAMPLE</span> nightly rates, for planning only. <a target="_blank" rel="noopener" href="'+bookingUrl()+'">Check live prices on Booking.com</a> for your exact dates.</p><p class="small">Hotel prices shown are estimated prices for planning.</p>';
   state.stays.forEach(function(stay, si){
     var cur = stayHotel(stay, dest);
     html += '<div class="hotel"><h3>'+esc(stay.city)+' — '+stay.nights+' night'+(stay.nights>1?"s":"")+'</h3>';
@@ -507,10 +507,11 @@ function renderTransport(){
     '<div class="kv"><span>Airport transfer (return, party)</span><span class="num">'+fmt(dest.airportTransferSGD)+'</span></div>' +
     '<div class="kv"><span>Getting around — '+state.days+' days</span><span class="num">'+fmt(dest.transportPerDaySGD)+' / day</span></div>' +
     '<div class="kv"><span><strong>Transport total in trip total</strong></span><span class="num"><strong>'+fmt(t.transport)+'</strong></span></div>' +
+    '<p class="small" style="margin-top:8px">Transport costs shown are estimated prices for planning.</p>' +
     '<p><strong>Airport:</strong> '+esc(dest.transport.airportTransfer)+'</p>' +
     '<p><strong>Around town:</strong> '+esc(dest.transport.cityTransport)+'</p>' +
     (dest.transport.intercity ? '<p><strong>Between cities:</strong> '+esc(dest.transport.intercity)+'</p>' : "") +
-    '<p class="small">Transport notes come from data/destinations.json.</p></div>';
+    '</div>';
 }
 
 function renderAlerts(){
@@ -523,7 +524,7 @@ function renderAlerts(){
       html += '<div class="note"><strong>'+esc(a.title)+'</strong> <span class="small">(from '+esc(fmtDateShort(a.effectiveDate))+')</span><p style="margin:6px 0">'+esc(a.text)+'</p><p class="small">Source: <a target="_blank" rel="noopener" href="'+esc(a.sourceUrl)+'">'+esc(a.sourceName)+'</a></p></div>';
     });
   } else {
-    html += '<p>No sourced alerts are on file for '+esc(state.dest.name)+' in data/alerts.json.</p><p class="small">Before you travel, check the official tourism board for '+esc(state.dest.country)+' and your government travel advice — for Singapore travellers, <a target="_blank" rel="noopener" href="https://www.mfa.gov.sg/">the Ministry of Foreign Affairs</a>. This planner only shows alerts that carry a real source; it does not invent them.</p>';
+    html += '<p>No sourced alerts are on file for '+esc(state.dest.name)+'.</p><p class="small">Before you travel, check the official tourism board for '+esc(state.dest.country)+' and your government travel advice — for Singapore travellers, <a target="_blank" rel="noopener" href="https://www.mfa.gov.sg/">the Ministry of Foreign Affairs</a>. This planner only shows alerts that carry a real source; it does not invent them.</p>';
   }
   html += '</div>';
   $("panel-alerts").innerHTML = html;
@@ -610,7 +611,7 @@ function weatherSummary(entry){
       " with temperatures around " + range + (f ? " (" + f + ")" : "") + " — " + seasonal.rainNote);
   }
   return esc(from + "no typical-weather summary is on file for " + dest.name + " in " +
-    MONTHS_LONG[depParts.m-1] + " in data/destinations.json.");
+    MONTHS_LONG[depParts.m-1] + ".");
 }
 function renderWeather(){
   var dest = state.dest, panel = $("panel-weather");
@@ -636,8 +637,6 @@ function renderWeather(){
     html += '</ul>';
     var names = (entry.sources || []).map(function(s){ return s.name; });
     html += '<p class="small" id="weather-sources" style="margin:12px 0 0">Sources: '+esc(names.join(", "))+(entry.sourceNote ? ', '+esc(entry.sourceNote) : '')+'.</p>';
-  } else {
-    html += '<p class="small" id="weather-sources" style="margin:12px 0 0">Sources: data/destinations.json — typical weather by month.</p>';
   }
   html += '<p class="small" style="margin:4px 0 0">This is reference information for planning, not a forecast.</p>';
   html += '</div>';
